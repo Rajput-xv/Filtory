@@ -35,16 +35,41 @@
     return BLOCKED_KEYS.some(rx => rx.test(key));
   }
 
+  // Reject keys that don't look like real filter param names. Real filter keys
+  // are short, alphanumeric-ish, and never contain URL fragments, paths, or
+  // protocol markers. Catches noise like "file://", "about://", chunk URLs,
+  // or stack-trace fragments leaking from XHR/Mutation detectors.
+  const KEY_BAD_RE = /[\s\/:?#<>"{}|^`\\]|^\.|\.{2,}/;
+  function isValidKey(k) {
+    if (!k || typeof k !== 'string') return false;
+    if (k.length > 64) return false;
+    if (KEY_BAD_RE.test(k)) return false;
+    return true;
+  }
+
+  // Reject values that look like URLs, stack traces, code, or anything too
+  // long to be a filter selection. A user-selected filter is a category name,
+  // a number, a hex color — never a multi-line blob.
+  function isValidValue(v) {
+    if (v === null || v === undefined || v === '') return false;
+    const s = String(v);
+    if (s.length > 256) return false;
+    if (/\n|\r/.test(s)) return false;
+    if (/^[a-z]+:\/\//i.test(s)) return false;        // urls (file://, http://, about:// etc.)
+    if (/^(file|about|chrome|chrome-extension|moz-extension):/i.test(s)) return false;
+    if (/<anonymous>|\)\s*at\s|\.js:\d+|webpack:|\.next\/|node_modules\//.test(s)) return false; // stack traces / chunk paths
+    return true;
+  }
+
   function cleanFilters(obj) {
     const out = {};
     for (const [k, v] of Object.entries(obj || {})) {
-      if (isBlocked(k)) continue;
-      if (v === '' || v === null || v === undefined) continue;
+      if (isBlocked(k) || !isValidKey(k)) continue;
       if (Array.isArray(v)) {
-        const clean = v.filter(x => x !== '' && x !== null && x !== undefined);
+        const clean = v.filter(isValidValue).map(String);
         if (clean.length === 0) continue;
-        out[k] = clean.length === 1 ? String(clean[0]) : clean.map(String).sort();
-      } else {
+        out[k] = clean.length === 1 ? clean[0] : clean.slice().sort();
+      } else if (isValidValue(v)) {
         out[k] = String(v);
       }
     }
@@ -52,23 +77,37 @@
   }
 
   function merge(partials) {
+    // Track which sources contributed each key. After merging we drop any key
+    // whose sole contributor is XHR — XHR accumulates across the session and
+    // routinely captures one-shot params (telemetry beacons, autocomplete,
+    // chunk loads) that don't reflect the user's current filter selection.
     const filters = {};
-    const sources = new Set();
+    const keySources = {};
     for (const p of partials || []) {
       if (!p || !p.filters) continue;
-      let contributed = false;
       for (const [k, v] of Object.entries(p.filters)) {
-        if (filters[k] === undefined) {
-          filters[k] = v;
-          contributed = true;
-        }
+        if (filters[k] === undefined) filters[k] = v;
+        (keySources[k] = keySources[k] || new Set()).add(p.source);
       }
-      // Only credit a source if it actually contributed a key. Otherwise an
-      // empty DOM/XHR partial would lie about being part of the state.
-      if (contributed) sources.add(p.source);
     }
+
+    // Drop XHR-only ghost keys. A real filter is also visible in the URL,
+    // a form input, or an aria/data attribute — XHR alone isn't enough signal.
+    for (const k of Object.keys(filters)) {
+      const ss = keySources[k];
+      if (ss && ss.size === 1 && ss.has('xhr')) delete filters[k];
+    }
+
+    const cleaned = cleanFilters(filters);
+
+    // Only credit a source if at least one of its keys survived the clean-up.
+    const sources = new Set();
+    for (const k of Object.keys(cleaned)) {
+      for (const s of (keySources[k] || [])) sources.add(s);
+    }
+
     return {
-      filters: cleanFilters(filters),
+      filters: cleaned,
       sources: [...sources],
       timestamp: Date.now(),
       url: typeof location !== 'undefined' ? location.href : ''

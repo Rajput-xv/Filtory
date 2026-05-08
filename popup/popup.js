@@ -12,7 +12,10 @@
     selectedHistoryId: null,
     selectedPresetId: null,
     recording: true,
-    theme: 'light'
+    theme: 'light',
+    telemetryEnabled: false,
+    quotas: {},
+    comingSoon: []
   };
 
   function send(msg) {
@@ -24,6 +27,17 @@
         });
       } catch (e) { resolve({ ok: false, error: String(e) }); }
     });
+  }
+
+  // Fire-and-forget telemetry. Background does the gating (opt-in + key check).
+  function track(event, properties) {
+    send({ action: 'TRACK_EVENT', event, properties });
+  }
+  async function consumeQuota(feature) {
+    const r = await send({ action: 'INC_QUOTA', feature });
+    // Refresh status so UI reflects new usage immediately
+    state.quotas[feature] = await send({ action: 'GET_QUOTA', feature });
+    return r;
   }
 
   // ── Diff (mirrors utils/diff.js) ──
@@ -332,6 +346,15 @@
     paintRecording();
   }
 
+  async function loadTelemetry() {
+    const r = await send({ action: 'GET_TELEMETRY_STATE' });
+    if (r && r.ok) {
+      state.telemetryEnabled = !!r.enabled;
+      state.quotas = r.quotas || {};
+      state.comingSoon = r.comingSoon || [];
+    }
+  }
+
   function paintRecording() {
     const t = $('mainToggle');
     const lbl = $('toggleLabel');
@@ -353,6 +376,16 @@
     const sourceState = state.selectedTab === 'history'
       ? state.history.find(x => x.id === state.selectedHistoryId)
       : state.presets.find(x => x.id === state.selectedPresetId);
+
+    // Soft paywall: warn once after free uses are spent. The action still
+    // proceeds — we just surface the upsell and track demand for Pro.
+    const feature = state.selectedTab === 'history' ? 'restore' : 'applyPreset';
+    const q = state.quotas[feature];
+    if (q && q.exceeded) {
+      const cont = await proGate(feature, q);
+      if (!cont) return;
+    }
+
     const stateToApply = {
       filters,
       sources: (sourceState && sourceState.sources) || ['url'],
@@ -370,6 +403,14 @@
       btn.classList.add('success');
       label.textContent = '✓ Filters restored';
       toast('Filters restored');
+      consumeQuota(feature);
+      track('Filter_Reverted', {
+        domain: state.domain,
+        kind: state.selectedTab,
+        filter_count: Object.keys(filters).length,
+        had_url_pattern: !!stateToApply.url,
+        post_quota: q ? q.exceeded : false
+      });
       setTimeout(() => window.close(), 700);
     } else {
       btn.disabled = false;
@@ -385,6 +426,11 @@
       toast('No filters to save');
       return;
     }
+    const q = state.quotas.savePreset;
+    if (q && q.exceeded) {
+      const cont = await proGate('savePreset', q);
+      if (!cont) return;
+    }
     const name = await prompt('Save current filters', 'Preset name', '');
     if (!name) return;
     const r = await send({
@@ -397,6 +443,11 @@
       state.presets = r.presets;
       switchTab('presets');
       toast('Preset saved');
+      consumeQuota('savePreset');
+      track('Preset_Saved', {
+        domain: state.domain,
+        filter_count: Object.keys(state.current.filters).length
+      });
     } else {
       toast('Save failed');
     }
@@ -467,26 +518,80 @@
     });
   }
 
+  function quotaLine(feature, label) {
+    const q = state.quotas[feature];
+    if (!q) return '';
+    const cap = q.cap == null ? '∞' : q.cap;
+    const stateClass = q.exceeded ? 'pro-locked' : (q.remaining === 0 ? 'pro-locked' : '');
+    return `<div class="settings-row ${stateClass}">
+      <span>${escapeHtml(label)}</span>
+      <span class="usage-tag">${q.used} / ${cap}${q.exceeded ? ' · Pro' : ''}</span>
+    </div>`;
+  }
+
   function settingsDialog() {
+    track('Advanced_Settings_Toggled', { domain: state.domain });
+
+    const cs = (state.comingSoon || []).map(item => `
+      <div class="settings-row pro-locked" data-coming="${escapeHtml(item.id)}">
+        <div>
+          <div>${escapeHtml(item.label)}</div>
+          <div class="cs-desc">${escapeHtml(item.desc)}</div>
+        </div>
+        <span class="pro-badge">Coming Soon</span>
+      </div>
+    `).join('');
+
     $('modalTitle').textContent = 'Filtory · Settings';
     $('modalBody').innerHTML = `
-      <div class="settings-row">
-        <span>Recording on this device</span>
-        <span style="color:var(--text);font-weight:500">${state.recording ? 'On' : 'Paused'}</span>
+      <div class="settings-section">
+        <div class="settings-section-title">This site</div>
+        <div class="settings-row">
+          <span>Recording</span>
+          <span class="usage-tag ${state.recording ? '' : 'paused'}">${state.recording ? 'On' : 'Paused'}</span>
+        </div>
+        <div class="settings-row">
+          <span>History snapshots</span>
+          <span class="usage-tag">${state.history.length}</span>
+        </div>
+        <div class="settings-row">
+          <span>Presets</span>
+          <span class="usage-tag">${state.presets.length}</span>
+        </div>
+        <div class="settings-row">
+          <span class="danger">Clear history for this site</span>
+          <button class="btn-ghost" id="clearHistBtn" style="color:var(--diff-removed)">Clear</button>
+        </div>
       </div>
-      <div class="settings-row">
-        <span>History snapshots</span>
-        <span style="color:var(--text);font-weight:500">${state.history.length}</span>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Free tier usage <span class="settings-section-hint">soft caps · Pro coming soon</span></div>
+        ${quotaLine('restore', 'Restore from history')}
+        ${quotaLine('savePreset', 'Save preset')}
+        ${quotaLine('applyPreset', 'Apply preset')}
+        <div class="settings-row" id="exportRow">
+          <span>Export history as JSON</span>
+          <button class="btn-ghost" id="exportBtn">${(state.quotas.exportJson && state.quotas.exportJson.exceeded) ? 'Pro' : 'Export'}</button>
+        </div>
       </div>
-      <div class="settings-row">
-        <span>Presets saved</span>
-        <span style="color:var(--text);font-weight:500">${state.presets.length}</span>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Coming Soon</div>
+        ${cs}
       </div>
-      <div class="settings-row">
-        <span class="danger">Clear history for this site</span>
-        <button class="btn-ghost" id="clearHistBtn" style="color:var(--diff-removed)">Clear</button>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Privacy</div>
+        <div class="settings-row">
+          <div>
+            <div>Anonymous usage analytics</div>
+            <div class="cs-desc">Helps us prioritise features. No PII, no filter values — just event counts.</div>
+          </div>
+          <div class="toggle ${state.telemetryEnabled ? '' : 'off'}" id="telemetryToggle" role="switch" aria-checked="${state.telemetryEnabled}"></div>
+        </div>
       </div>
     `;
+
     $('modal').hidden = false;
     $('modalConfirm').textContent = 'Done';
     $('modalCancel').style.display = 'none';
@@ -497,8 +602,87 @@
       $('modalCancel').style.display = '';
     };
     $('modalConfirm').onclick = close;
+
     const clearBtn = $('clearHistBtn');
     if (clearBtn) clearBtn.onclick = () => { close(); doClearHistory(); };
+
+    const exportBtn = $('exportBtn');
+    if (exportBtn) exportBtn.onclick = () => doExportHistory(close);
+
+    // Coming-soon items are just trackers — no implementation behind them yet.
+    document.querySelectorAll('[data-coming]').forEach(row => {
+      row.onclick = () => {
+        track('Pro_Feature_Clicked', { feature: row.dataset.coming, status: 'coming_soon' });
+        toast('Coming soon — we’ll let you know.');
+      };
+    });
+
+    const tog = $('telemetryToggle');
+    if (tog) tog.onclick = async () => {
+      state.telemetryEnabled = !state.telemetryEnabled;
+      tog.classList.toggle('off', !state.telemetryEnabled);
+      tog.setAttribute('aria-checked', state.telemetryEnabled ? 'true' : 'false');
+      await send({ action: 'SET_TELEMETRY_ENABLED', value: state.telemetryEnabled });
+    };
+  }
+
+  async function doExportHistory(closeDialog) {
+    const q = state.quotas.exportJson;
+    if (q && q.exceeded) {
+      const cont = await proGate('exportJson', q);
+      if (!cont) return;
+    }
+    const payload = {
+      domain: state.domain,
+      exportedAt: new Date().toISOString(),
+      history: state.history,
+      presets: state.presets
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `filtory-${state.domain || 'export'}-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    consumeQuota('exportJson');
+    track('Export_JSON', { domain: state.domain, items: state.history.length + state.presets.length });
+    toast('Exported');
+    if (closeDialog) closeDialog();
+  }
+
+  // Pro upsell modal. Returns true if user clicked "Use anyway" (action proceeds),
+  // false if cancelled. Either choice is tracked — both are signal.
+  function proGate(feature, q) {
+    return new Promise(resolve => {
+      track('Pro_Gate_Shown', { feature, used: q && q.used, cap: q && q.cap });
+      $('modalTitle').textContent = 'Pro feature · Coming Soon';
+      $('modalBody').innerHTML = `
+        <div>You've used <strong>${q ? q.used : '?'}</strong> of <strong>${q && q.cap != null ? q.cap : '?'}</strong> free <em>${escapeHtml(feature)}</em> actions.</div>
+        <div class="cs-desc" style="margin-top:8px">Pro is on the way. For now you can keep using this — your support helps us prioritise what to ship next.</div>
+      `;
+      $('modal').hidden = false;
+      $('modalConfirm').textContent = 'Use anyway';
+      $('modalCancel').textContent = 'Cancel';
+      $('modalCancel').style.display = '';
+      const cleanup = () => {
+        $('modal').hidden = true;
+        $('modalConfirm').onclick = null;
+        $('modalCancel').onclick = null;
+        $('modalConfirm').textContent = 'OK';
+        $('modalCancel').textContent = 'Cancel';
+      };
+      $('modalConfirm').onclick = () => {
+        track('Pro_Gate_Bypassed', { feature });
+        cleanup(); resolve(true);
+      };
+      $('modalCancel').onclick = () => {
+        track('Pro_Gate_Cancelled', { feature });
+        cleanup(); resolve(false);
+      };
+    });
   }
 
   // ── Toast ──
@@ -551,8 +735,15 @@
     }
     $('brandDomain').textContent = state.domain || 'no site detected';
 
-    await Promise.all([loadHistory(), loadPresets(), loadCurrent(), loadSettings()]);
+    await Promise.all([loadHistory(), loadPresets(), loadCurrent(), loadSettings(), loadTelemetry()]);
     renderAll();
+
+    track('Popup_Opened', {
+      domain: state.domain,
+      history_count: state.history.length,
+      preset_count: state.presets.length,
+      has_current_filters: Object.keys(state.current.filters || {}).length > 0
+    });
 
     // Wire events
     $('themeBtn').addEventListener('click', () => applyTheme(state.theme === 'light' ? 'dark' : 'light'));

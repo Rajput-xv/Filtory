@@ -543,15 +543,80 @@ body {
 }
 .btn-ghost:hover { background: var(--surface-hover); }
 
+.settings-section { margin-bottom: 14px; }
+.settings-section:last-child { margin-bottom: 0; }
+
+.settings-section-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: 4px;
+  display: flex; justify-content: space-between; align-items: baseline;
+}
+.settings-section-hint {
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--text-faint);
+  font-style: italic;
+}
+
 .settings-row {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
   padding: 8px 0;
   font-size: 12px;
   color: var(--text-soft);
   border-bottom: 1px solid var(--divider);
 }
+.settings-row > div:first-child { min-width: 0; }
 .settings-row:last-of-type { border-bottom: none; }
 .settings-row .danger { color: var(--diff-removed); }
+
+.usage-tag {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--text);
+  font-weight: 500;
+  background: var(--surface-hover);
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.usage-tag.paused { color: var(--text-muted); }
+
+.pro-locked {
+  cursor: pointer;
+  user-select: none;
+}
+.pro-locked:hover { background: var(--surface-hover); margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 6px; }
+.pro-locked .usage-tag {
+  color: var(--brand-accent);
+  background: var(--accent-soft);
+}
+
+.pro-badge {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--brand-accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--brand-accent);
+  padding: 2px 7px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.cs-desc {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.4;
+}
 
 /* Toast */
 .toast {
