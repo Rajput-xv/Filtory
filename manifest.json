@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Filtory",
+  "version": "0.1.0",
+  "description": "Restore previous filter selections on any site. Filter history, visual diff, one-click restore.",
+  "permissions": ["activeTab", "scripting", "storage", "tabs", "webNavigation"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+
+  "icons": {
+    "16": "icons/filtory.png",
+    "48": "icons/filtory.png",
+    "128": "icons/filtory.png"
+  },
+
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Filtory — filter history",
+    "default_icon": {
+      "16": "icons/filtory.png",
+      "32": "icons/filtory.png",
+      "48": "icons/filtory.png",
+      "128": "icons/filtory.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "js": [
+        "utils/diff.js",
+        "core/filter-normalizer.js",
+        "detectors/url-detector.js",
+        "detectors/dom-detector.js",
+        "detectors/mutation-detector.js",
+        "detectors/xhr-detector.js",
+        "core/apply-engine.js",
+        "content.js"
+      ]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["detectors/xhr-hook.page.js"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
