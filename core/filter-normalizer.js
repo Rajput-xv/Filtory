@@ -35,15 +35,18 @@
     return BLOCKED_KEYS.some(rx => rx.test(key));
   }
 
-  // Reject keys that don't look like real filter param names. Real filter keys
-  // are short, alphanumeric-ish, and never contain URL fragments, paths, or
-  // protocol markers. Catches noise like "file://", "about://", chunk URLs,
-  // or stack-trace fragments leaking from XHR/Mutation detectors.
-  const KEY_BAD_RE = /[\s\/:?#<>"{}|^`\\]|^\.|\.{2,}/;
+  // Reject keys that look like URL fragments, file paths, or anything obviously
+  // not a filter parameter name. DOM/Mutation detectors derive keys from
+  // human-facing labels like "Brand / Manufacturer" or "Category Filter", so
+  // whitespace and slashes ARE legal. We only block keys that contain a URL
+  // protocol marker, start/end with whitespace, or are pathologically long.
   function isValidKey(k) {
     if (!k || typeof k !== 'string') return false;
-    if (k.length > 64) return false;
-    if (KEY_BAD_RE.test(k)) return false;
+    if (k.length > 80) return false;
+    if (/:\/\//.test(k)) return false;          // contains "://" → URL fragment
+    if (/^\s|\s$/.test(k)) return false;        // leading/trailing whitespace
+    if (/^\.|\.{2,}/.test(k)) return false;     // starts with dot or contains ".."
+    if (/[<>"{}|^`\\]/.test(k)) return false;   // exotic punctuation never used in filter keys
     return true;
   }
 

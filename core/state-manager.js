@@ -13,17 +13,18 @@
     try { return new URL(url).hostname; } catch { return ''; }
   }
 
-  // Per-key async lock. Concurrent FILTER_CHANGED messages would otherwise both
-  // read the same top entry, both decide it's new, and both write — producing
-  // duplicate history entries with identical filters.
-  const _locks = new Map();
-  async function _withLock(key, fn) {
-    while (_locks.has(key)) {
-      try { await _locks.get(key); } catch {}
-    }
-    const p = (async () => { try { return await fn(); } finally { _locks.delete(key); } })();
-    _locks.set(key, p);
-    return p;
+  // Per-key promise chain. Concurrent FILTER_CHANGED messages would otherwise
+  // both read the same top entry, both decide it's new, and both write —
+  // producing duplicate history entries. Chain pattern: each new caller awaits
+  // the previous tail; failures don't break the chain for subsequent callers.
+  const _chains = new Map();
+  function _withLock(key, fn) {
+    const tail = _chains.get(key) || Promise.resolve();
+    const result = tail.then(fn, fn);
+    // Store an error-swallowed copy so the next caller waits cleanly even if
+    // this one rejects. Keeps the chain alive across failures.
+    _chains.set(key, result.then(() => null, () => null));
+    return result;
   }
 
   async function getHistory(domain) {
@@ -54,12 +55,6 @@
       // sources, or URL hash. Timestamps are metadata about *when* we captured,
       // not part of the filter selection.
       if (top && filtersEqual(top.filters, state.filters)) {
-        return { pushed: false, history };
-      }
-
-      // Also: if the saved state has zero non-blocked filter keys, it carries no
-      // useful information — skip rather than polluting history with empty rows.
-      if (Object.keys(state.filters).length === 0) {
         return { pushed: false, history };
       }
 
