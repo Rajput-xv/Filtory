@@ -44,7 +44,10 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["detectors/xhr-hook.page.js"],
+      "resources": [
+        "detectors/xhr-hook.page.js",
+        "detectors/history-hook.page.js"
+      ],
       "matches": ["<all_urls>"]
     }
   ]

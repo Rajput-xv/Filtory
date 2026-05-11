@@ -12,7 +12,7 @@
       window.addEventListener('popstate', this.handler);
       window.addEventListener('hashchange', this.handler);
       window.addEventListener('filtory:locationchange', this.handler);
-      this.patchHistory();
+      this.injectPageHook();
       // Emit initial state so URL-driven sites are captured on first load
       this.handler();
     }
@@ -23,20 +23,20 @@
       window.removeEventListener('filtory:locationchange', this.handler);
     }
 
-    patchHistory() {
-      if (history.__filtoryPatched) return;
-      const push = history.pushState, replace = history.replaceState;
-      history.pushState = function () {
-        const r = push.apply(this, arguments);
-        window.dispatchEvent(new Event('filtory:locationchange'));
-        return r;
-      };
-      history.replaceState = function () {
-        const r = replace.apply(this, arguments);
-        window.dispatchEvent(new Event('filtory:locationchange'));
-        return r;
-      };
-      history.__filtoryPatched = true;
+    // Inject a page-world script that patches History.prototype.pushState /
+    // replaceState. We can't patch them from the content script because the
+    // isolated world has its own JS realm — the patch wouldn't affect the
+    // page's own calls. The page-world script fires `filtory:locationchange`
+    // on the window, which crosses worlds via DOM events.
+    injectPageHook() {
+      try {
+        const url = chrome.runtime.getURL('detectors/history-hook.page.js');
+        const s = document.createElement('script');
+        s.src = url;
+        s.async = false;
+        s.onload = () => s.remove();
+        (document.head || document.documentElement).appendChild(s);
+      } catch {}
     }
 
     handler() {
