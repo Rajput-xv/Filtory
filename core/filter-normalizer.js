@@ -80,10 +80,18 @@
   }
 
   function merge(partials) {
-    // Track which sources contributed each key. After merging we drop any key
-    // whose sole contributor is XHR — XHR accumulates across the session and
-    // routinely captures one-shot params (telemetry beacons, autocomplete,
-    // chunk loads) that don't reflect the user's current filter selection.
+    // Track which sources contributed each key — we use this for the per-entry
+    // "source" badge in the popup, and to decide which restore strategy to use.
+    //
+    // We DO NOT drop XHR-only keys here. Some sites filter entirely through API
+    // calls (headless filtering), so XHR is sometimes the only signal we have.
+    // Junk XHR keys (analytics beacons, chunk loads, stack traces) are already
+    // filtered out by:
+    //   1. xhr-detector's origin + path heuristic (cross-origin URLs are
+    //      ignored unless the path matches /api|search|catalog|product|filter/).
+    //   2. cleanFilters() below — isBlocked() strips known tracking/cache keys,
+    //      isValidKey()/isValidValue() rejects URL fragments, stack traces, and
+    //      anything pathologically long.
     const filters = {};
     const keySources = {};
     for (const p of partials || []) {
@@ -94,16 +102,10 @@
       }
     }
 
-    // Drop XHR-only ghost keys. A real filter is also visible in the URL,
-    // a form input, or an aria/data attribute — XHR alone isn't enough signal.
-    for (const k of Object.keys(filters)) {
-      const ss = keySources[k];
-      if (ss && ss.size === 1 && ss.has('xhr')) delete filters[k];
-    }
-
     const cleaned = cleanFilters(filters);
 
     // Only credit a source if at least one of its keys survived the clean-up.
+    // An empty DOM partial shouldn't lie about being part of the state.
     const sources = new Set();
     for (const k of Object.keys(cleaned)) {
       for (const s of (keySources[k] || [])) sources.add(s);
