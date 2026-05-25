@@ -159,7 +159,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ok: true,
           used,
           cap: Number.isFinite(cap) ? cap : null,
-          exceeded: Number.isFinite(cap) && used > cap
+          exceeded: Number.isFinite(cap) && used >= cap
         });
       });
       return true;
